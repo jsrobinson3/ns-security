@@ -72,7 +72,7 @@ CRS_SEARCH_PATHS = [
 BACKUP_SUFFIX = ".bak.nssec"
 
 # Exclusions template version — human-readable label for the template revision.
-NS_EXCLUSIONS_VERSION = "16"
+NS_EXCLUSIONS_VERSION = "17"
 
 # Optional features of the exclusions file, with their defaults.  The deployed
 # file records each one as a "# nssec-toggle: <name>=on|off" header line, so a
@@ -816,6 +816,27 @@ MULTIPART_DATA_AFTER|MULTIPART_HEADER_FOLDING|MULTIPART_LF_LINE|MULTIPART_MISSIN
 MULTIPART_INVALID_QUOTING|MULTIPART_INVALID_PART|MULTIPART_INVALID_HEADER_FOLDING|\\
 MULTIPART_FILE_LIMIT_EXCEEDED "!@eq 0" \\
         "t:none"
+
+# ---- Text-to-speech greeting text (auto attendant prompts) ----
+# The auto attendant editor sends greeting text to be synthesized as JSON:
+#   POST /voice-services/tts
+#     {"text":"Thank you for calling ... options.\\nFor sales, press 1.", ...}
+# Greetings are prose, usually one prompt per line, and the CRS
+# command-injection rules read a line break followed by a shell command name
+# as an attack: 932380/932370 (Windows FOR, IF, AT, ...) and 932235 (Unix
+# type, set, echo, find, time, date, ...). Each is CRITICAL, so one ordinary
+# line such as "For sales, press 1." blocks generating the prompt.
+#
+# Remove only the attack-rce tag, only from ARGS:text, only on this path --
+# the same approach as the SMS message body (1000018). XSS, LFI and SQLi
+# rules still inspect the text, and every other argument keeps full RCE
+# coverage.
+SecRule REQUEST_URI "@beginsWith /voice-services/tts" \\
+    "id:1000031,\\
+     phase:1,\\
+     pass,\\
+     nolog,\\
+     ctl:ruleRemoveTargetByTag=attack-rce;ARGS:text"
 
 {% if admin_ips %}
 # ---- Allowlisted admin IPs (reduced WAF strictness) ----

@@ -1027,6 +1027,37 @@ class TestQuotedBoundaryMultipart:
             assert not re.search(r"(?<!%\{)REQBODY_PROCESSOR_ERROR", "\n".join(lines))
 
 
+class TestTtsGreetingExclusion:
+    """Tests for the text-to-speech greeting text RCE exclusion."""
+
+    def _render(self):
+        from nssec.modules.waf import render_exclusions
+        from nssec.modules.waf.config import EXCLUSION_TOGGLE_DEFAULTS
+
+        return render_exclusions(
+            admin_ips=[],
+            nodeping_ips=[],
+            toggles=EXCLUSION_TOGGLE_DEFAULTS,
+        )
+
+    def _rule(self, rendered, rule_id):
+        """Return a rule's condition and actions."""
+        before, after = rendered.split(f"id:{rule_id},")
+        return before.rsplit("SecRule", 1)[1] + after.split("\n\n")[0]
+
+    def test_scoped_to_tts_path(self):
+        rule = self._rule(self._render(), "1000031")
+        assert '@beginsWith /voice-services/tts"' in rule
+        assert "phase:1" in rule
+
+    def test_removes_only_rce_from_the_text_argument(self):
+        """XSS/LFI/SQLi still inspect the text; other arguments keep RCE coverage."""
+        rule = self._rule(self._render(), "1000031")
+        ctls = re.findall(r"ctl:\S+?(?=,\\|\"|$)", rule)
+        assert ctls == ["ctl:ruleRemoveTargetByTag=attack-rce;ARGS:text"]
+        assert "ruleRemoveById" not in rule
+
+
 class TestPhpUploadProgressRules:
     """Tests for the PHP session upload-progress mitigation."""
 
