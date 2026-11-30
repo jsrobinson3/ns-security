@@ -72,7 +72,7 @@ CRS_SEARCH_PATHS = [
 BACKUP_SUFFIX = ".bak.nssec"
 
 # Exclusions template version — human-readable label for the template revision.
-NS_EXCLUSIONS_VERSION = "15"
+NS_EXCLUSIONS_VERSION = "17"
 
 # Optional features of the exclusions file, with their defaults.  The deployed
 # file records each one as a "# nssec-toggle: <name>=on|off" header line, so a
@@ -765,6 +765,78 @@ SecRule REQUEST_URI "@beginsWith /portal/inventory/edit/phonenumber/" \\
          multiMatch,\\
          setvar:'tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}',\\
          setvar:'tx.sql_injection_score=+%{tx.critical_anomaly_score}'"
+
+# ---- Multipart uploads with a quoted boundary ----
+# Some HTTP clients quote the multipart boundary parameter, e.g. .NET
+# HttpClient's MultipartFormDataContent:
+#   Content-Type: multipart/form-data; boundary="156b7102-b9f8-..."
+# Quoting is legal (RFC 2046) and ModSecurity and PHP both strip the quotes,
+# but strict multipart validation (200003, modsecurity.conf) counts it as a
+# failure (flag BQ), so every upload from such a client gets a 400. It is
+# not an IP problem: 200003 carries no tags, so the IP allowlists, which
+# remove rules by tag, never exempt it.
+#
+#   1000029 removes 200003 for requests whose boundary is quoted, and
+#   1000030 denies those same requests if any other multipart flag is
+#           raised (the 200003 checks minus BQ).
+# Parse errors -- including a body that actually puts the quotes in its
+# boundary lines (--"boundary") -- are rejected by 200002 (REQBODY_ERROR), so
+# 1000030 does not repeat them. It must not name REQBODY_PROCESSOR_ERROR (PE in
+# 200003's message): ModSecurity 2.9.14 removed that variable, and a rule
+# that targets it fails Apache's configtest.
+SecRule REQUEST_HEADERS:Content-Type "@rx (?i)^multipart/form-data\\b.*;\\s*boundary\\s*=\\s*\\"" \\
+    "id:1000029,\\
+     phase:1,\\
+     pass,\\
+     nolog,\\
+     t:none,\\
+     ctl:ruleRemoveById=200003"
+
+SecRule REQUEST_HEADERS:Content-Type "@rx (?i)^multipart/form-data\\b.*;\\s*boundary\\s*=\\s*\\"" \\
+    "id:1000030,\\
+     phase:2,\\
+     t:none,\\
+     log,\\
+     deny,\\
+     status:400,\\
+     msg:'Multipart request body failed strict validation (quoted boundary): \\
+BW %{MULTIPART_BOUNDARY_WHITESPACE}, \\
+DB %{MULTIPART_DATA_BEFORE}, \\
+DA %{MULTIPART_DATA_AFTER}, \\
+HF %{MULTIPART_HEADER_FOLDING}, \\
+LF %{MULTIPART_LF_LINE}, \\
+SM %{MULTIPART_MISSING_SEMICOLON}, \\
+IQ %{MULTIPART_INVALID_QUOTING}, \\
+IP %{MULTIPART_INVALID_PART}, \\
+IH %{MULTIPART_INVALID_HEADER_FOLDING}, \\
+FL %{MULTIPART_FILE_LIMIT_EXCEEDED}',\\
+     chain"
+    SecRule MULTIPART_BOUNDARY_WHITESPACE|MULTIPART_DATA_BEFORE|\\
+MULTIPART_DATA_AFTER|MULTIPART_HEADER_FOLDING|MULTIPART_LF_LINE|MULTIPART_MISSING_SEMICOLON|\\
+MULTIPART_INVALID_QUOTING|MULTIPART_INVALID_PART|MULTIPART_INVALID_HEADER_FOLDING|\\
+MULTIPART_FILE_LIMIT_EXCEEDED "!@eq 0" \\
+        "t:none"
+
+# ---- Text-to-speech greeting text (auto attendant prompts) ----
+# The auto attendant editor sends greeting text to be synthesized as JSON:
+#   POST /voice-services/tts
+#     {"text":"Thank you for calling ... options.\\nFor sales, press 1.", ...}
+# Greetings are prose, usually one prompt per line, and the CRS
+# command-injection rules read a line break followed by a shell command name
+# as an attack: 932380/932370 (Windows FOR, IF, AT, ...) and 932235 (Unix
+# type, set, echo, find, time, date, ...). Each is CRITICAL, so one ordinary
+# line such as "For sales, press 1." blocks generating the prompt.
+#
+# Remove only the attack-rce tag, only from ARGS:text, only on this path --
+# the same approach as the SMS message body (1000018). XSS, LFI and SQLi
+# rules still inspect the text, and every other argument keeps full RCE
+# coverage.
+SecRule REQUEST_URI "@beginsWith /voice-services/tts" \\
+    "id:1000031,\\
+     phase:1,\\
+     pass,\\
+     nolog,\\
+     ctl:ruleRemoveTargetByTag=attack-rce;ARGS:text"
 
 {% if admin_ips %}
 # ---- Allowlisted admin IPs (reduced WAF strictness) ----

@@ -946,6 +946,118 @@ class TestPhonenumberTodExclusion:
         assert not re.search(r"ctl:ruleRemoveTarget\w+=[^;\s]+;\w+:/", self._render())
 
 
+class TestQuotedBoundaryMultipart:
+    """Tests for the quoted multipart boundary pair (200003 minus BQ)."""
+
+    STRICT_FLAGS = (
+        "MULTIPART_BOUNDARY_WHITESPACE",
+        "MULTIPART_DATA_BEFORE",
+        "MULTIPART_DATA_AFTER",
+        "MULTIPART_HEADER_FOLDING",
+        "MULTIPART_LF_LINE",
+        "MULTIPART_MISSING_SEMICOLON",
+        "MULTIPART_INVALID_QUOTING",
+        "MULTIPART_INVALID_PART",
+        "MULTIPART_INVALID_HEADER_FOLDING",
+        "MULTIPART_FILE_LIMIT_EXCEEDED",
+    )
+
+    def _render(self):
+        from nssec.modules.waf import render_exclusions
+        from nssec.modules.waf.config import EXCLUSION_TOGGLE_DEFAULTS
+
+        return render_exclusions(
+            admin_ips=[],
+            nodeping_ips=[],
+            toggles=EXCLUSION_TOGGLE_DEFAULTS,
+        )
+
+    def _rule(self, rendered, rule_id):
+        """Return a rule's condition, actions and any chained links."""
+        before, after = rendered.split(f"id:{rule_id},")
+        return before.rsplit("SecRule", 1)[1] + after.split("\n\n")[0]
+
+    def _header_pattern(self, rule):
+        return re.search(r'REQUEST_HEADERS:Content-Type "@rx (.+?)" \\', rule).group(1)
+
+    def test_removal_drops_only_200003_in_phase_1(self):
+        rule = self._rule(self._render(), "1000029")
+        assert "phase:1" in rule
+        assert "ctl:ruleRemoveById=200003" in rule
+        assert "200002" not in rule
+        assert "200004" not in rule
+        assert "ruleRemoveByTag" not in rule
+
+    def test_both_rules_gate_on_the_same_quoted_boundary_header(self):
+        rendered = self._render()
+        removal = self._header_pattern(self._rule(rendered, "1000029"))
+        replacement = self._header_pattern(self._rule(rendered, "1000030"))
+        assert removal == replacement
+
+    def test_header_pattern_matches_only_quoted_boundaries(self):
+        pattern = self._header_pattern(self._rule(self._render(), "1000029"))
+        # ModSecurity's (?i) prefix and PCRE escapes read the same in Python re.
+        pattern = pattern.replace('\\"', '"')
+        assert re.search(pattern, 'multipart/form-data; boundary="156b7102-b9f8"')
+        assert re.search(pattern, 'Multipart/Form-Data; charset=utf-8; boundary = "x"')
+        assert not re.search(pattern, "multipart/form-data; boundary=156b7102-b9f8")
+        assert not re.search(pattern, 'application/json; boundary="x"')
+
+    def test_replacement_denies_on_every_other_strict_flag(self):
+        rule = self._rule(self._render(), "1000030")
+        assert "phase:2" in rule
+        assert "deny," in rule
+        assert "status:400" in rule
+        targets = re.search(r"SecRule ([A-Z_|\\\n]+) \"!@eq 0\"", rule).group(1)
+        targets = set(targets.replace("\\\n", "").split("|"))
+        assert targets == set(self.STRICT_FLAGS)
+        assert "MULTIPART_BOUNDARY_QUOTED" not in rule
+
+    def test_no_rule_targets_removed_reqbody_processor_error(self):
+        """ModSecurity 2.9.14 removed REQBODY_PROCESSOR_ERROR.
+
+        A rule that targets it fails Apache's configtest on newer builds. A
+        %{...} macro in a message is harmless (it expands to empty), so only
+        non-comment uses outside a macro are flagged.
+        """
+        from nssec.modules.waf.config import MODSEC_CONF_TEMPLATE
+
+        for text in (self._render(), MODSEC_CONF_TEMPLATE):
+            lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+            assert not re.search(r"(?<!%\{)REQBODY_PROCESSOR_ERROR", "\n".join(lines))
+
+
+class TestTtsGreetingExclusion:
+    """Tests for the text-to-speech greeting text RCE exclusion."""
+
+    def _render(self):
+        from nssec.modules.waf import render_exclusions
+        from nssec.modules.waf.config import EXCLUSION_TOGGLE_DEFAULTS
+
+        return render_exclusions(
+            admin_ips=[],
+            nodeping_ips=[],
+            toggles=EXCLUSION_TOGGLE_DEFAULTS,
+        )
+
+    def _rule(self, rendered, rule_id):
+        """Return a rule's condition and actions."""
+        before, after = rendered.split(f"id:{rule_id},")
+        return before.rsplit("SecRule", 1)[1] + after.split("\n\n")[0]
+
+    def test_scoped_to_tts_path(self):
+        rule = self._rule(self._render(), "1000031")
+        assert '@beginsWith /voice-services/tts"' in rule
+        assert "phase:1" in rule
+
+    def test_removes_only_rce_from_the_text_argument(self):
+        """XSS/LFI/SQLi still inspect the text; other arguments keep RCE coverage."""
+        rule = self._rule(self._render(), "1000031")
+        ctls = re.findall(r"ctl:\S+?(?=,\\|\"|$)", rule)
+        assert ctls == ["ctl:ruleRemoveTargetByTag=attack-rce;ARGS:text"]
+        assert "ruleRemoveById" not in rule
+
+
 class TestPhpUploadProgressRules:
     """Tests for the PHP session upload-progress mitigation."""
 
