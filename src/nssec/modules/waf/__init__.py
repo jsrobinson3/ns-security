@@ -17,6 +17,7 @@ from nssec.modules.waf.config import (
     ABUSE_LIMITS,
     BACKUP_SUFFIX,
     BLOCKED_USER_AGENTS,
+    CREDENTIAL_ARG_NAMES,
     CRS_APT_PACKAGE,
     CRS_GITHUB_DOWNLOAD,
     CRS_INSTALL_DIR,
@@ -155,6 +156,7 @@ def render_exclusions(
         toggles=toggles,
         limits=ABUSE_LIMITS,
         blocked_user_agents=BLOCKED_USER_AGENTS,
+        credential_args=CREDENTIAL_ARG_NAMES,
         version=NS_EXCLUSIONS_VERSION,
         template_hash=NS_EXCLUSIONS_HASH,
     )

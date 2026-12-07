@@ -3,6 +3,7 @@
 import re
 from unittest.mock import MagicMock, patch
 
+import pytest
 from jinja2 import Template
 
 
@@ -716,6 +717,15 @@ class TestSanitiseArgExclusion:
         ):
             assert f"sanitiseArg:{name}" in block
 
+    def test_action_list_is_one_well_formed_directive(self):
+        """Every line but the last ends in a continuation; no blank lines."""
+        rendered = self._render()
+        start = rendered.rindex("SecAction", 0, rendered.index("id:1000015"))
+        directive = rendered[start : rendered.index('passcode"', start) + len('passcode"')]
+        lines = directive.splitlines()
+        assert all(line.endswith("\\") for line in lines[:-1])
+        assert lines[-1].strip() == 'sanitiseArg:passcode"'
+
     def test_runs_in_phase_2_per_reference_manual(self):
         assert "phase:2" in self._block(self._render())
 
@@ -737,6 +747,109 @@ class TestSanitiseArgExclusion:
         _, _, admin_ips, nodeping_ips = _parse_exclusions_meta(self._render())
         assert admin_ips == 0
         assert nodeping_ips == 0
+
+
+class TestCredentialQueryAudit:
+    """The rule forcing an audit-log entry for a credential in the query string
+    (id:1000029) and the phase-1 masking action (id:1000030).
+
+    What they do to the logs is proven against a real Apache in tests/lab.
+    """
+
+    def _render(self, **toggles):
+        from nssec.modules.waf import render_exclusions
+        from nssec.modules.waf.config import EXCLUSION_TOGGLE_DEFAULTS
+
+        return render_exclusions(
+            admin_ips=[],
+            nodeping_ips=[],
+            toggles={**EXCLUSION_TOGGLE_DEFAULTS, **toggles},
+        )
+
+    def _rule(self, rendered):
+        start = rendered.rindex("SecRule ", 0, rendered.index('"id:1000029,'))
+        return rendered[start : rendered.index("\n\n", start)]
+
+    def _sanitised(self, rendered, rule_id):
+        block = rendered.split(f"id:{rule_id},")[1].split('"')[0]
+        return re.findall(r"sanitiseArg:(\w+)", block)
+
+    def test_on_by_default(self):
+        rendered = self._render()
+        assert "# nssec-toggle: credential_query_audit=on" in rendered
+        assert '"id:1000029,' in rendered
+
+    def test_toggle_off_removes_only_the_audit_rule(self):
+        rendered = self._render(credential_query_audit=False)
+        assert "# nssec-toggle: credential_query_audit=off" in rendered
+        assert '"id:1000029,' not in rendered
+        assert '"id:1000015,' in rendered
+        assert '"id:1000030,' in rendered
+
+    def test_matches_query_string_argument_names_only(self):
+        rule = self._rule(self._render())
+        assert rule.startswith('SecRule ARGS_GET_NAMES "@rx ')
+        variables = rule.split('"')[0]
+        assert "ARGS_NAMES" not in variables.replace("ARGS_GET_NAMES", "")
+        assert "ARGS_POST" not in variables
+        assert "REQUEST_BODY" not in variables
+
+    def test_never_blocks_or_logs_an_alert(self):
+        actions = self._rule(self._render()).split('"id:1000029,')[1]
+        assert "phase:1" in actions
+        assert "pass" in actions
+        assert "nolog" in actions
+        assert "ctl:auditEngine=On" in actions
+        for disruptive in ("deny", "drop", "block", "redirect", "status:", "ruleEngine"):
+            assert disruptive not in actions
+
+    def test_all_three_rules_use_the_one_argument_list(self):
+        from nssec.modules.waf.config import CREDENTIAL_ARG_NAMES
+
+        rendered = self._render()
+        pattern = re.search(r'SecRule ARGS_GET_NAMES "@rx ([^"]+)"', rendered).group(1)
+        assert pattern == "(?i)^(?:" + "|".join(CREDENTIAL_ARG_NAMES) + ")$"
+        assert self._sanitised(rendered, 1000015) == CREDENTIAL_ARG_NAMES
+        assert self._sanitised(rendered, 1000030) == CREDENTIAL_ARG_NAMES
+
+    @pytest.mark.parametrize(
+        "name, matches",
+        [
+            ("password", True),
+            ("Password", True),
+            ("ns_t", True),
+            ("nsToken", True),
+            ("passcode", True),
+            ("old_password", False),
+            ("passwordx", False),
+            ("username", False),
+        ],
+    )
+    def test_pattern_matches_whole_names_case_insensitively(self, name, matches):
+        pattern = re.search(r'SecRule ARGS_GET_NAMES "@rx ([^"]+)"', self._render()).group(1)
+        assert bool(re.search(pattern, name)) is matches
+
+    def test_argument_names_are_safe_inside_the_regex(self):
+        """Names go into the pattern unescaped, so they must be plain words."""
+        from nssec.modules.waf.config import CREDENTIAL_ARG_NAMES
+
+        assert all(re.fullmatch(r"\w+", name) for name in CREDENTIAL_ARG_NAMES)
+
+    def test_phase_1_masking_is_an_unconditional_secaction(self):
+        rendered = self._render()
+        preamble = rendered.split("id:1000030")[0]
+        assert preamble.rstrip().endswith('SecAction \\\n    "')
+        block = rendered.split("id:1000030,")[1].split('"')[0]
+        assert "phase:1" in block
+        assert "pass" in block
+        assert "nolog" in block
+
+    def test_argument_list_change_changes_the_template_hash(self):
+        from nssec.modules.waf import config
+
+        before = config._exclusions_template_hash()
+        with patch.object(config, "CREDENTIAL_ARG_NAMES", config.CREDENTIAL_ARG_NAMES + ["pin"]):
+            assert config._exclusions_template_hash() != before
 
 
 class TestLegacyMobileFalsePositiveExclusions:
