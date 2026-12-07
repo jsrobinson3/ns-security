@@ -128,6 +128,16 @@ def _exclusion_toggle_options(fn):
             help="Deny harvesting user agents and ban their IP from ns-api (default on).",
         ),
         click.option(
+            "--credential-query-audit/--no-credential-query-audit",
+            default=None,
+            help=(
+                "Write an audit-log entry for every request with a credential "
+                "argument (password, client_secret, tokens) in its query string, "
+                "so the value is masked in the audit log and the access_log "
+                "(default on)."
+            ),
+        ),
+        click.option(
             "--token-audit/--no-token-audit",
             default=None,
             help=(
@@ -211,6 +221,12 @@ def _toggle_overrides(toggle_flags):
             "  [yellow]Warning:[/yellow] device-read allowlist-only denies domain-wide "
             "device list reads from every source not allowlisted — integrations that "
             "list a domain's devices from their own IPs will get 403"
+        )
+    if toggles.get("credential_query_audit") is False:
+        console.print(
+            "  [yellow]Warning:[/yellow] without credential query audit, a request that "
+            "answers 200 or 404 with a credential in its query string is written to the "
+            "Apache access_log in cleartext"
         )
     if toggles.get("token_audit"):
         console.print(
@@ -326,6 +342,9 @@ def _build_status_table(status):
             "[yellow]on[/yellow]" if toggles.get("device_read_allowlist_only") else "off",
         )
         table.add_row("  Harvest UA block", _on_off(toggles.get("block_harvest_ua")))
+        table.add_row(
+            "  Credential query audit", _on_off(toggles.get("credential_query_audit"))
+        )
         token_audit = "[yellow]on (every token request logged)[/yellow]"
         table.add_row("  Token audit", token_audit if toggles.get("token_audit") else "off")
     else:
@@ -603,8 +622,9 @@ def waf_update_exclusions(
     suppress phase-1 rules).
 
     \b
-    The optional rules (--device-walk, --block-harvest-ua, --token-audit,
-    each with a --no- form) keep their current setting unless given.
+    The optional rules (--device-walk, --block-harvest-ua,
+    --credential-query-audit, --token-audit, each with a --no- form) keep
+    their current setting unless given.
     """
     from nssec.modules.waf import ModSecurityInstaller
 

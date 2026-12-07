@@ -72,7 +72,7 @@ CRS_SEARCH_PATHS = [
 BACKUP_SUFFIX = ".bak.nssec"
 
 # Exclusions template version — human-readable label for the template revision.
-NS_EXCLUSIONS_VERSION = "15"
+NS_EXCLUSIONS_VERSION = "16"
 
 # Optional features of the exclusions file, with their defaults.  The deployed
 # file records each one as a "# nssec-toggle: <name>=on|off" header line, so a
@@ -80,10 +80,27 @@ NS_EXCLUSIONS_VERSION = "15"
 # version) gets the default.
 EXCLUSION_TOGGLE_DEFAULTS = {
     "block_harvest_ua": True,
+    "credential_query_audit": True,
     "device_read_allowlist_only": False,
     "device_walk": True,
     "token_audit": False,
 }
+
+# Argument names whose values are credentials.  The one list behind both the
+# masking rules (1000015 and 1000030, sanitiseArg) and the rule that forces an
+# audit-log entry for a request carrying one of them in its query string
+# (1000029), so they cannot drift apart.  ModSecurity compares sanitiseArg names
+# case-insensitively, and 1000029 matches the same way.
+CREDENTIAL_ARG_NAMES = [
+    "password",
+    "client_secret",
+    "refresh_token",
+    "access_token",
+    "auth_code",
+    "nsToken",
+    "ns_t",
+    "passcode",
+]
 
 # Abuse-protection limits (seconds unless noted).  Applies per client IP;
 # allowlisted admin/NodePing IPs and localhost are exempt.
@@ -274,8 +291,9 @@ NS_EXCLUSIONS_TEMPLATE = """\
 # that execute later in the same transaction. This file must therefore be
 # loaded BEFORE the CRS rules — otherwise the phase-1 exclusions (localhost and
 # IP allowlists) run after phase-1 CRS rules have already fired. The one
-# exception is the sanitiseArg rule (1000015): it is a logging-time action, not
-# a rule suppression, so its load order relative to the CRS rules is immaterial.
+# exception is the credential-masking rules (1000015, 1000029, 1000030): they
+# act on logging, not on rule suppression, so their load order relative to the
+# CRS rules is immaterial.
 
 # ---- PHP session upload-progress RCE (php2shell) ----
 # PHP's multipart parser runs its session upload-progress handler as soon as
@@ -337,28 +355,67 @@ SecRule REQUEST_HEADERS:Content-Type "@rx (?i)multipart/form-data" \\
 # Scope note: ModSecurity 2.9 masks the arguments in place while it writes an
 # audit-log entry, and Apache writes the access_log (%r) afterwards, so the
 # access_log line is masked too -- but only for requests that get an audit-log
-# entry (relevant status, a matched rule with auditlog, or token audit on).
-# Every other request still stores query-string secrets in the access_log in
-# cleartext; a guaranteed fix needs a LogFormat/SetEnvIf change in the vhost,
-# outside nssec's control.
+# entry (relevant status, a matched rule with auditlog, rule 1000029 below, or
+# token audit on). A request with no audit-log entry still stores its query
+# string in the access_log as sent; rule 1000029 exists so that a request
+# carrying one of these arguments in its query string always has an entry.
+# With that rule switched off, a guaranteed fix needs a LogFormat/SetEnvIf
+# change in the vhost, outside nssec's control.
 #
 # `ctl:sanitiseArg` does not exist in ModSecurity 2.x (not in the ctl option
-# list), so this is an unconditional SecAction. phase:2 matches the documented
-# pattern in the reference manual and guarantees arguments are fully parsed.
+# list), so these are unconditional SecActions. sanitiseArg only marks the
+# arguments that are already parsed when it runs, hence two of them:
+# 1000015: phase 2, the documented pattern in the reference manual, when
+#          query-string and body arguments are both parsed.
+# 1000030: phase 1, when only the query string is parsed. A request Apache
+#          rejects before phase 2 (a 401/403 from Require, 'nssec waf
+#          restrict' or mod_evasive) never reaches 1000015, yet its status is
+#          relevant, so without this its audit-log entry and access_log line
+#          would keep a query-string credential in cleartext.
 SecAction \\
     "id:1000015,\\
      phase:2,\\
      t:none,\\
      nolog,\\
+     pass
+{%- for name in credential_args %},\\
+     sanitiseArg:{{ name }}
+{%- endfor %}"
+
+SecAction \\
+    "id:1000030,\\
+     phase:1,\\
+     t:none,\\
+     nolog,\\
+     pass
+{%- for name in credential_args %},\\
+     sanitiseArg:{{ name }}
+{%- endfor %}"
+{% if toggles.credential_query_audit %}
+
+# ---- Force an audit-log entry when the query string carries a credential ----
+# Disabled with 'nssec waf update-exclusions --no-credential-query-audit'.
+# The audit engine is RelevantOnly: a request that answers 200 (or 404) gets
+# no audit-log entry, so nothing masks its access_log line and a credential in
+# the query string is stored (and shipped) in cleartext. This turns the audit
+# engine on for any request, on any endpoint, whose QUERY STRING has an
+# argument named in the 1000015 list, so the masking above always applies to
+# it. Non-disruptive: pass, nolog, never blocks or alters the response. The
+# cost is one audit-log entry per such request.
+#
+# ARGS_GET_NAMES only: body arguments never reach the access_log, and matching
+# them would write an audit-log entry for every login. The query string is
+# parsed before phase 1, so ARGS_GET_NAMES is populated here, and phase 1 runs
+# even for a request Apache rejects before phase 2. The names are matched
+# case-insensitively because sanitiseArg compares them that way.
+SecRule ARGS_GET_NAMES "@rx (?i)^(?:{{ credential_args | join('|') }})$" \\
+    "id:1000029,\\
+     phase:1,\\
+     t:none,\\
      pass,\\
-     sanitiseArg:password,\\
-     sanitiseArg:client_secret,\\
-     sanitiseArg:refresh_token,\\
-     sanitiseArg:access_token,\\
-     sanitiseArg:auth_code,\\
-     sanitiseArg:nsToken,\\
-     sanitiseArg:ns_t,\\
-     sanitiseArg:passcode"
+     nolog,\\
+     ctl:auditEngine=On"
+{% endif %}
 
 # ---- Admin UI form submissions and third-party tracking cookies ----
 # Cookies from admin UI sessions trigger SQL injection false positives (942100,
@@ -1442,15 +1499,17 @@ EVASIVE_CONF_TEMPLATE = """\
 
 
 def _exclusions_template_hash() -> str:
-    """Compute MD5 hash of NS_EXCLUSIONS_TEMPLATE source.
+    """Compute MD5 hash of NS_EXCLUSIONS_TEMPLATE source and the credential names.
 
     Any change to the template (new rules, modified rules, structural changes)
-    automatically produces a different hash. Deployed files embed this hash
-    so 'waf status' can detect drift without manual version bumping.
+    or to CREDENTIAL_ARG_NAMES automatically produces a different hash.
+    Deployed files embed this hash so 'waf status' can detect drift without
+    manual version bumping.
     """
     import hashlib
 
-    return hashlib.md5(NS_EXCLUSIONS_TEMPLATE.encode()).hexdigest()[:12]
+    source = NS_EXCLUSIONS_TEMPLATE + "\n".join(CREDENTIAL_ARG_NAMES)
+    return hashlib.md5(source.encode()).hexdigest()[:12]
 
 
 NS_EXCLUSIONS_HASH = _exclusions_template_hash()

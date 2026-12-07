@@ -442,15 +442,53 @@ SecRuleRemoveById RULE_ID
 SecAction "id:1000015,phase:2,t:none,nolog,pass,sanitiseArg:password,sanitiseArg:client_secret"
 ```
 `sanitiseArg` masks the value of the named argument (every byte becomes `*`) wherever
-ModSecurity writes the request to its **audit log**. It matches by argument name, so it
-covers every endpoint that uses that name. The rule at id `1000015` in the exclusions
+ModSecurity writes the request to its **audit log**. It matches by argument name
+(case-insensitively), so it covers every endpoint that uses that name. The exclusions
 file already masks `password`, `client_secret`, `refresh_token`, `access_token`,
-`auth_code`, `nsToken`, and `ns_t`.
+`auth_code`, `nsToken`, `ns_t`, and `passcode`: rule `1000015` in phase 2 (query-string
+and body arguments) and rule `1000030` in phase 1 (query-string arguments of requests
+Apache rejects before phase 2, e.g. a 403 from `Require` or mod_evasive).
 
-> **Note:** this only touches the ModSecurity audit log. The Apache `access_log` records
-> the full request line (`%r`) via `mod_log_config` and will still contain query-string
-> secrets (e.g. GET OAuth2 password grants) in cleartext. Redact those separately in the
-> vhost with a `LogFormat` that omits `%q` for the token endpoint, or a `SetEnvIf` rule.
+**The Apache `access_log` is masked too, but only for requests that get an audit-log
+entry.** ModSecurity 2.9 masks the query-string arguments in place in the request line
+while it writes the audit-log entry, and `mod_log_config` writes the `access_log` line
+(`%r`) after that, so the line carries the same asterisks:
+
+```
+"GET /ns-api/oauth2/token?grant_type=password&username=user&password=************ HTTP/1.1" 200
+```
+
+The audit engine is `RelevantOnly` with `SecAuditLogRelevantStatus "^(?:5|4(?!04))"`, so
+on its own a request that answers 2xx, 3xx or 404 gets no audit-log entry and its query
+string is written to the `access_log` exactly as sent. Rule `1000029` closes that gap: it
+turns the audit engine on for any request, on any endpoint, whose **query string** has
+one of the argument names above. It never blocks and does not change the response.
+
+| Request | Audit-log entry | `access_log` line |
+|---------|-----------------|-------------------|
+| `GET ...?password=...` answering 200 or 404 | yes, masked (rule `1000029`) | masked |
+| `GET ...?password=...` answering 4xx (not 404) or 5xx | yes, masked | masked |
+| `GET` with no credential argument answering 200 | none | unchanged |
+| `POST` with `password` only in the body answering 200 | none | unchanged (the body is never in the `access_log`) |
+
+This behaviour is verified against a real Apache + ModSecurity 2.9 by the lab in
+`tests/lab` (see its `README.md`).
+
+Rule `1000029` is on by default and writes one audit-log entry per matching request. To
+switch it off or back on:
+
+```bash
+sudo nssec waf update-exclusions --no-credential-query-audit
+sudo nssec waf update-exclusions --credential-query-audit
+```
+
+> **Note:** with `--no-credential-query-audit` (or an exclusions file from before this
+> rule existed, until `nssec waf update-exclusions` is run), a successful request with a
+> credential in its query string (e.g. a GET OAuth2 password grant) is stored in the
+> `access_log` in cleartext. The masking also depends on ModSecurity processing the
+> request at all: with `SecRuleEngine Off` nothing is masked. For a guarantee that does
+> not depend on ModSecurity, redact in the vhost with a `LogFormat` that omits `%q` for
+> the affected endpoints, or a `SetEnvIf` rule.
 
 ### Resources for CRS tuning
 
