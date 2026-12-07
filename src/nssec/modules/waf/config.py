@@ -799,6 +799,9 @@ SecRule REQUEST_HEADERS:Content-Type "@rx (?i)^multipart/form-data\\b.*;\\s*boun
      log,\\
      deny,\\
      status:400,\\
+     tag:'nssec',\\
+     tag:'nssec-multipart-quoted',\\
+     severity:'CRITICAL',\\
      msg:'Multipart request body failed strict validation (quoted boundary): \\
 BW %{MULTIPART_BOUNDARY_WHITESPACE}, \\
 DB %{MULTIPART_DATA_BEFORE}, \\
@@ -831,7 +834,7 @@ MULTIPART_FILE_LIMIT_EXCEEDED "!@eq 0" \\
 # the same approach as the SMS message body (1000018). XSS, LFI and SQLi
 # rules still inspect the text, and every other argument keeps full RCE
 # coverage.
-SecRule REQUEST_URI "@beginsWith /voice-services/tts" \\
+SecRule REQUEST_URI "@rx ^/voice-services/tts(?:[/?]|$)" \\
     "id:1000031,\\
      phase:1,\\
      pass,\\

@@ -1020,9 +1020,14 @@ class TestQuotedBoundaryMultipart:
         %{...} macro in a message is harmless (it expands to empty), so only
         non-comment uses outside a macro are flagged.
         """
-        from nssec.modules.waf.config import MODSEC_CONF_TEMPLATE
+        from nssec.modules.waf.config import (
+            CRS_SETUP_OVERRIDES_TEMPLATE,
+            MODSEC_CONF_TEMPLATE,
+            NS_EXCLUSIONS_TEMPLATE,
+        )
 
-        for text in (self._render(), MODSEC_CONF_TEMPLATE):
+        # Raw templates, so blocks behind off-by-default toggles are scanned too.
+        for text in (NS_EXCLUSIONS_TEMPLATE, CRS_SETUP_OVERRIDES_TEMPLATE, MODSEC_CONF_TEMPLATE):
             lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
             assert not re.search(r"(?<!%\{)REQBODY_PROCESSOR_ERROR", "\n".join(lines))
 
@@ -1047,7 +1052,10 @@ class TestTtsGreetingExclusion:
 
     def test_scoped_to_tts_path(self):
         rule = self._rule(self._render(), "1000031")
-        assert '@beginsWith /voice-services/tts"' in rule
+        pattern = re.search(r'REQUEST_URI "@rx (.+?)" \\', rule).group(1)
+        assert re.search(pattern, "/voice-services/tts")
+        assert re.search(pattern, "/voice-services/tts?voice=x")
+        assert not re.search(pattern, "/voice-services/tts-preview")
         assert "phase:1" in rule
 
     def test_removes_only_rce_from_the_text_argument(self):
