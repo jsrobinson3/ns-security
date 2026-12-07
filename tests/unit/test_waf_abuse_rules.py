@@ -44,6 +44,7 @@ class TestDefaults:
     def test_blocking_rules_on_token_audit_off(self):
         assert EXCLUSION_TOGGLE_DEFAULTS == {
             "block_harvest_ua": True,
+            "credential_query_audit": True,
             "device_read_allowlist_only": False,
             "device_walk": True,
             "token_audit": False,
@@ -64,6 +65,7 @@ class TestToggleMarkers:
     def test_round_trip(self):
         toggles = {
             "block_harvest_ua": False,
+            "credential_query_audit": False,
             "device_read_allowlist_only": True,
             "device_walk": True,
             "token_audit": True,
@@ -385,6 +387,7 @@ class TestTogglesCarryForward:
         assert result.success
         assert mock_file_ops["render"].call_args.kwargs["toggles"] == {
             "block_harvest_ua": False,
+            "credential_query_audit": True,
             "device_read_allowlist_only": False,
             "device_walk": False,
             "token_audit": True,
@@ -442,6 +445,8 @@ class TestUpdateExclusionsToggleFlags:
             ([], {}),
             (["--token-audit"], {"token_audit": True}),
             (["--no-token-audit"], {"token_audit": False}),
+            (["--credential-query-audit"], {"credential_query_audit": True}),
+            (["--no-credential-query-audit"], {"credential_query_audit": False}),
             (["--no-device-walk"], {"device_walk": False}),
             (["--no-block-harvest-ua"], {"block_harvest_ua": False}),
             (
@@ -462,3 +467,11 @@ class TestUpdateExclusionsToggleFlags:
             result = CliRunner().invoke(waf, ["update-exclusions", "-y", "--token-audit"])
 
         assert "masked" in result.output
+
+    def test_warns_when_credential_query_audit_turned_off(self, mock_installer):
+        with patch("nssec.modules.waf.fetch_nodeping_probe_ips", return_value=([], "")):
+            result = CliRunner().invoke(
+                waf, ["update-exclusions", "-y", "--no-credential-query-audit"]
+            )
+
+        assert "cleartext" in result.output
