@@ -1094,7 +1094,7 @@ class TestQuotedBoundaryMultipart:
         return re.search(r'REQUEST_HEADERS:Content-Type "@rx (.+?)" \\', rule).group(1)
 
     def test_removal_drops_only_200003_in_phase_1(self):
-        rule = self._rule(self._render(), "1000029")
+        rule = self._rule(self._render(), "1000032")
         assert "phase:1" in rule
         assert "ctl:ruleRemoveById=200003" in rule
         assert "200002" not in rule
@@ -1103,12 +1103,12 @@ class TestQuotedBoundaryMultipart:
 
     def test_both_rules_gate_on_the_same_quoted_boundary_header(self):
         rendered = self._render()
-        removal = self._header_pattern(self._rule(rendered, "1000029"))
-        replacement = self._header_pattern(self._rule(rendered, "1000030"))
+        removal = self._header_pattern(self._rule(rendered, "1000032"))
+        replacement = self._header_pattern(self._rule(rendered, "1000033"))
         assert removal == replacement
 
     def test_header_pattern_matches_only_quoted_boundaries(self):
-        pattern = self._header_pattern(self._rule(self._render(), "1000029"))
+        pattern = self._header_pattern(self._rule(self._render(), "1000032"))
         # ModSecurity's (?i) prefix and PCRE escapes read the same in Python re.
         pattern = pattern.replace('\\"', '"')
         assert re.search(pattern, 'multipart/form-data; boundary="156b7102-b9f8"')
@@ -1117,7 +1117,7 @@ class TestQuotedBoundaryMultipart:
         assert not re.search(pattern, 'application/json; boundary="x"')
 
     def test_replacement_denies_on_every_other_strict_flag(self):
-        rule = self._rule(self._render(), "1000030")
+        rule = self._rule(self._render(), "1000033")
         assert "phase:2" in rule
         assert "deny," in rule
         assert "status:400" in rule

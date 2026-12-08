@@ -72,7 +72,7 @@ CRS_SEARCH_PATHS = [
 BACKUP_SUFFIX = ".bak.nssec"
 
 # Exclusions template version — human-readable label for the template revision.
-NS_EXCLUSIONS_VERSION = "17"
+NS_EXCLUSIONS_VERSION = "18"
 
 # Optional features of the exclusions file, with their defaults.  The deployed
 # file records each one as a "# nssec-toggle: <name>=on|off" header line, so a
@@ -833,16 +833,16 @@ SecRule REQUEST_URI "@beginsWith /portal/inventory/edit/phonenumber/" \\
 # not an IP problem: 200003 carries no tags, so the IP allowlists, which
 # remove rules by tag, never exempt it.
 #
-#   1000029 removes 200003 for requests whose boundary is quoted, and
-#   1000030 denies those same requests if any other multipart flag is
+#   1000032 removes 200003 for requests whose boundary is quoted, and
+#   1000033 denies those same requests if any other multipart flag is
 #           raised (the 200003 checks minus BQ).
 # Parse errors -- including a body that actually puts the quotes in its
 # boundary lines (--"boundary") -- are rejected by 200002 (REQBODY_ERROR), so
-# 1000030 does not repeat them. It must not name REQBODY_PROCESSOR_ERROR (PE in
+# 1000033 does not repeat them. It must not name REQBODY_PROCESSOR_ERROR (PE in
 # 200003's message): ModSecurity 2.9.14 removed that variable, and a rule
 # that targets it fails Apache's configtest.
 SecRule REQUEST_HEADERS:Content-Type "@rx (?i)^multipart/form-data\\b.*;\\s*boundary\\s*=\\s*\\"" \\
-    "id:1000029,\\
+    "id:1000032,\\
      phase:1,\\
      pass,\\
      nolog,\\
@@ -850,7 +850,7 @@ SecRule REQUEST_HEADERS:Content-Type "@rx (?i)^multipart/form-data\\b.*;\\s*boun
      ctl:ruleRemoveById=200003"
 
 SecRule REQUEST_HEADERS:Content-Type "@rx (?i)^multipart/form-data\\b.*;\\s*boundary\\s*=\\s*\\"" \\
-    "id:1000030,\\
+    "id:1000033,\\
      phase:2,\\
      t:none,\\
      log,\\
