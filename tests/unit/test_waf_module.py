@@ -1528,3 +1528,58 @@ class TestInstallExclusionsWipeGuard:
         assert not result.success
         assert "allowlist" in result.error
         mock_file_ops["write"].assert_not_called()
+
+
+class TestPortalCookieNameExclusion:
+    """Rule 1000034: portal preference cookies named after the user and domain."""
+
+    def _render(self):
+        from nssec.modules.waf import render_exclusions
+        from nssec.modules.waf.config import EXCLUSION_TOGGLE_DEFAULTS
+
+        return render_exclusions(
+            admin_ips=[],
+            nodeping_ips=[],
+            toggles=EXCLUSION_TOGGLE_DEFAULTS,
+        )
+
+    def _rule(self, rendered):
+        start = rendered.rindex("SecRule ", 0, rendered.index('"id:1000034,'))
+        return rendered[start : rendered.index("\n\n", start)]
+
+    def _name_pattern(self, rule):
+        return re.search(r'REQUEST_COOKIES_NAMES "@rx (.+?)" \\', rule).group(1)
+
+    def test_matches_portal_preference_cookie_names(self):
+        pattern = self._name_pattern(self._rule(self._render()))
+        assert re.search(pattern, "NetsapiensPortal_1001exampledomain[locale]")
+        assert re.search(pattern, "NetsapiensPortal_200acme-env[locale]")
+        assert re.search(pattern, "NetsapiensPortal_1001@test.domain[locale]")
+
+    def test_does_not_match_other_or_code_carrying_names(self):
+        pattern = self._name_pattern(self._rule(self._render()))
+        assert not re.search(pattern, "Other_1001exampledomain[locale]")
+        assert not re.search(pattern, "xNetsapiensPortal_1001exampledomain[locale]")
+        assert not re.search(pattern, "NetsapiensPortal_x[eval(1)]")
+        assert not re.search(pattern, "NetsapiensPortal_x[locale]extra")
+        assert not re.search(pattern, "NetsapiensPortal_process.exec(1)[locale]")
+
+    def test_removes_only_cookie_names_from_934100(self):
+        rule = self._rule(self._render())
+        ctls = re.findall(r"ctl:\S+?(?=,\\|\"|$)", rule)
+        assert ctls == ["ctl:ruleRemoveTargetById=934100;REQUEST_COOKIES_NAMES"]
+        assert "ruleRemoveById" not in rule
+        assert "ruleRemoveByTag" not in rule
+        assert "phase:1" in rule
+
+    def test_skipped_when_any_cookie_name_carries_call_syntax(self):
+        """The removal sits on a chain link that needs zero names with ( ) { }."""
+        rule = self._rule(self._render())
+        head, link = rule.split("chain", 1)
+        assert "ctl:" not in head
+        guard = re.search(r'SecRule &REQUEST_COOKIES_NAMES:/(.+?)/ "@eq 0"', link).group(1)
+        for name in ("eval(x)", "a.process.exec(1)", "function(){", "x}"):
+            assert re.search(guard, name)
+        for name in ("NetsapiensPortal_1001exampledomain[locale]", "_ga", "PHPSESSID"):
+            assert not re.search(guard, name)
+        assert "ctl:ruleRemoveTargetById=934100;REQUEST_COOKIES_NAMES" in link
