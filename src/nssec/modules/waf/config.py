@@ -649,13 +649,17 @@ SecRule REQUEST_URI "@beginsWith /ns-api/v2/configurations/" \\
 
 # The portal's UI config pages put the same keys in their URLs, e.g.:
 #   GET /portal/uiconfigs/index/details/PORTAL_AGENT_SCREEN_POP_URL_NUMBER_FORMAT
-# so the same removal applies there, under /portal/uiconfigs/ only.
+# and saving a setting also posts the key as a form field:
+#   data[Uiconfig][config_name]=PORTAL_AGENT_SCREEN_POP_URL_NUMBER_FORMAT
+# so 933150 is dropped from both, under /portal/uiconfigs/ only. The other
+# form fields (description, config_value, notes, ...) are still scanned.
 SecRule REQUEST_URI "@beginsWith /portal/uiconfigs/" \\
     "id:1000035,\\
      phase:1,\\
      pass,\\
      nolog,\\
-     ctl:ruleRemoveTargetById=933150;REQUEST_FILENAME"
+     ctl:ruleRemoveTargetById=933150;REQUEST_FILENAME,\\
+     ctl:ruleRemoveTargetById=933150;ARGS:data[Uiconfig][config_name]"
 
 # ---- iNSight health checks ----
 SecRule REQUEST_URI "@beginsWith /cfg/insight_healthcheck" \\

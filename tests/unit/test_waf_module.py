@@ -912,6 +912,12 @@ class TestLegacyMobileFalsePositiveExclusions:
         preamble = rendered.split("id:1000035")[0].rsplit("SecRule", 1)[1]
         assert "@beginsWith /portal/uiconfigs/" in preamble
 
+    def test_portal_uiconfigs_save_exempts_only_the_key_field(self):
+        """Saving posts the key as config_name; every other field stays scanned."""
+        block = self._block(self._render(), "1000035")
+        targets = re.findall(r"ctl:ruleRemoveTargetById=933150;(\S+?)(?:,\\|\"|$)", block)
+        assert targets == ["REQUEST_FILENAME", "ARGS:data[Uiconfig][config_name]"]
+
     def test_exclusions_run_in_phase_1(self):
         """ctl exclusions must run before the phase:2 rules they disarm.
 
