@@ -72,7 +72,7 @@ CRS_SEARCH_PATHS = [
 BACKUP_SUFFIX = ".bak.nssec"
 
 # Exclusions template version — human-readable label for the template revision.
-NS_EXCLUSIONS_VERSION = "19"
+NS_EXCLUSIONS_VERSION = "20"
 
 # Optional features of the exclusions file, with their defaults.  The deployed
 # file records each one as a "# nssec-toggle: <name>=on|off" header line, so a
@@ -642,6 +642,16 @@ SecRule REQUEST_URI "@beginsWith /ns-api/" \\
 # everywhere else.
 SecRule REQUEST_URI "@beginsWith /ns-api/v2/configurations/" \\
     "id:1000014,\\
+     phase:1,\\
+     pass,\\
+     nolog,\\
+     ctl:ruleRemoveTargetById=933150;REQUEST_FILENAME"
+
+# The portal's UI config pages put the same keys in their URLs, e.g.:
+#   GET /portal/uiconfigs/index/details/PORTAL_AGENT_SCREEN_POP_URL_NUMBER_FORMAT
+# so the same removal applies there, under /portal/uiconfigs/ only.
+SecRule REQUEST_URI "@beginsWith /portal/uiconfigs/" \\
+    "id:1000035,\\
      phase:1,\\
      pass,\\
      nolog,\\
