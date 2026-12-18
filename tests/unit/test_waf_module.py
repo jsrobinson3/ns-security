@@ -902,6 +902,22 @@ class TestLegacyMobileFalsePositiveExclusions:
         assert "ruleRemoveById=933150" not in block
         assert "ruleRemoveByTag" not in block
 
+    def test_portal_uiconfigs_scoped_to_request_filename(self):
+        """The portal UI config pages carry the same keys in their URLs."""
+        rendered = self._render()
+        block = self._block(rendered, "1000035")
+        assert "ctl:ruleRemoveTargetById=933150;REQUEST_FILENAME" in block
+        assert "ruleRemoveById" not in block
+        assert "ruleRemoveByTag" not in block
+        preamble = rendered.split("id:1000035")[0].rsplit("SecRule", 1)[1]
+        assert "@beginsWith /portal/uiconfigs/" in preamble
+
+    def test_portal_uiconfigs_save_exempts_only_the_key_field(self):
+        """Saving posts the key as config_name; every other field stays scanned."""
+        block = self._block(self._render(), "1000035")
+        targets = re.findall(r"ctl:ruleRemoveTargetById=933150;(\S+?)(?:,\\|\"|$)", block)
+        assert targets == ["REQUEST_FILENAME", "ARGS:data[Uiconfig][config_name]"]
+
     def test_exclusions_run_in_phase_1(self):
         """ctl exclusions must run before the phase:2 rules they disarm.
 
@@ -912,7 +928,7 @@ class TestLegacyMobileFalsePositiveExclusions:
         works while the exclusions happen to load first.
         """
         rendered = self._render()
-        for rule_id in ("1000013", "1000014"):
+        for rule_id in ("1000013", "1000014", "1000035"):
             assert "phase:1" in self._block(rendered, rule_id)
 
     def test_exclusion_rule_ids_are_unique(self):
