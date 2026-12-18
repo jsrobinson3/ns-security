@@ -72,7 +72,7 @@ CRS_SEARCH_PATHS = [
 BACKUP_SUFFIX = ".bak.nssec"
 
 # Exclusions template version — human-readable label for the template revision.
-NS_EXCLUSIONS_VERSION = "20"
+NS_EXCLUSIONS_VERSION = "21"
 
 # Optional features of the exclusions file, with their defaults.  The deployed
 # file records each one as a "# nssec-toggle: <name>=on|off" header line, so a
@@ -937,6 +937,51 @@ SecRule REQUEST_URI "@rx ^/voice-services/tts(?:[/?]|$)" \\
      pass,\\
      nolog,\\
      ctl:ruleRemoveTargetByTag=attack-rce;ARGS:text"
+
+# ---- Transcription callback: long transcripts exceed SecArgumentsLimit ----
+# Transcription services post a finished transcript back to ns-api as JSON:
+#   POST /ns-api/?object=voice&action=transcriptionCallback&token=<signed JWT>
+#   Content-Type: application/json
+# ModSecurity 2.9.7 added SecArgumentsLimit, which defaults to 1000 arguments
+# (query string and body together). A transcript of a call longer than about
+# six minutes has more JSON fields than that, so the JSON parser stops part
+# way ("client cancelled parse via callback return value"), REQBODY_ERROR is
+# set and 200002 rejects the callback with a 400: the transcript is lost.
+#
+# Turn off body inspection for exactly this request and nothing else. Every
+# link below must match; if any fails, the request is inspected as normal.
+# Removing 200002 alone would not do: the parser would still stop at the
+# limit, and the CRS rules would then false-positive on the transcript text
+# (see the SMS and TTS notes above). The guards:
+#   - POST to exactly /ns-api/, with a JSON body. PHP never turns a JSON body
+#     into request parameters, but a form-encoded body can override the query
+#     string in $_REQUEST, which would route an uninspected body elsewhere.
+#   - No cookies, and exactly three query parameters: one each of object,
+#     action and token. PHP strips leading spaces from parameter names, so
+#     "?action=transcriptionCallback&%20action=user_create" is two names to
+#     ModSecurity but one to PHP, which keeps the last; allowing no other
+#     names closes that and every other duplicate-parameter variant.
+#   - object=voice and action=transcriptionCallback.
+# Phase 1, so it takes effect before the body is read.
+SecRule REQUEST_METHOD "@streq POST" \\
+    "id:1000036,\\
+     phase:1,\\
+     pass,\\
+     nolog,\\
+     t:none,\\
+     chain"
+    SecRule REQUEST_FILENAME "@streq /ns-api/" "t:none,chain"
+    SecRule REQUEST_HEADERS:Content-Type "@rx ^application/json\\s*(?:;|$)" \\
+        "t:none,t:lowercase,chain"
+    SecRule &REQUEST_COOKIES "@eq 0" "chain"
+    SecRule &ARGS_GET "@eq 3" "chain"
+    SecRule &ARGS_GET:token "@eq 1" "chain"
+    SecRule &ARGS_GET:object "@eq 1" "chain"
+    SecRule ARGS_GET:object "@streq voice" "t:none,chain"
+    SecRule &ARGS_GET:action "@eq 1" "chain"
+    SecRule ARGS_GET:action "@streq transcriptionCallback" \\
+        "t:none,\\
+         ctl:requestBodyAccess=Off"
 
 {% if admin_ips %}
 # ---- Allowlisted admin IPs (reduced WAF strictness) ----

@@ -490,6 +490,28 @@ sudo nssec waf update-exclusions --credential-query-audit
 > not depend on ModSecurity, redact in the vhost with a `LogFormat` that omits `%q` for
 > the affected endpoints, or a `SetEnvIf` rule.
 
+### Missing transcripts on long calls (SecArgumentsLimit)
+
+**Symptom:** voicemail or call transcripts arrive for short calls but go missing for long
+ones (roughly six minutes and up). The Apache error log shows a 400 on the transcription
+callback, `POST /ns-api/?object=voice&action=transcriptionCallback&token=...`, from rule
+`200002` (`Failed to parse request body ... JSON parsing error: parse error: client
+cancelled parse via callback return value`).
+
+**Cause:** ModSecurity 2.9.7 added `SecArgumentsLimit`, which defaults to 1000 arguments
+per request (query string and body together). A long transcript is a JSON body with more
+fields than that, so ModSecurity stops parsing it and rejects the request. ModSecurity
+2.9.6 and older have no limit, so the same callbacks succeed there. The fix below works on
+every version.
+
+**Fix:** `nssec waf update-exclusions` deploys rule `1000036`, which turns off request
+body inspection for the transcription callback only: a `POST` to exactly `/ns-api/` with
+an `application/json` body, no cookies, and exactly one each of `object=voice`,
+`action=transcriptionCallback` and `token` in the query string. Any other request,
+including one that differs from this in a single detail, is inspected as before. The
+query string, including the signed token, is still inspected. The limit itself is left at
+ModSecurity's default everywhere else.
+
 ### Resources for CRS tuning
 
 - [OWASP CRS Documentation](https://coreruleset.org/docs/)

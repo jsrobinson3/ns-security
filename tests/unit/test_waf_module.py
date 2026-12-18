@@ -1195,6 +1195,65 @@ class TestTtsGreetingExclusion:
         assert "ruleRemoveById" not in rule
 
 
+class TestTranscriptionCallbackExclusion:
+    """Tests for the transcription callback body-inspection exclusion (1000036)."""
+
+    def _render(self):
+        from nssec.modules.waf import render_exclusions
+        from nssec.modules.waf.config import EXCLUSION_TOGGLE_DEFAULTS
+
+        return render_exclusions(
+            admin_ips=[],
+            nodeping_ips=[],
+            toggles=EXCLUSION_TOGGLE_DEFAULTS,
+        )
+
+    def _links(self):
+        """Return the chain's links, one 'VARIABLE "operator"' string each."""
+        rendered = self._render()
+        before, after = rendered.split("id:1000036,")
+        rule = before.rsplit("SecRule", 1)[1] + after.split("\n\n")[0]
+        return re.findall(r'(\S+) "(@[^"]*)"', rule), rule
+
+    def test_every_guard_is_a_chain_link(self):
+        """All conditions must match; any that fails leaves the body inspected."""
+        links, _ = self._links()
+        assert links == [
+            ("REQUEST_METHOD", "@streq POST"),
+            ("REQUEST_FILENAME", "@streq /ns-api/"),
+            ("REQUEST_HEADERS:Content-Type", r"@rx ^application/json\s*(?:;|$)"),
+            ("&REQUEST_COOKIES", "@eq 0"),
+            ("&ARGS_GET", "@eq 3"),
+            ("&ARGS_GET:token", "@eq 1"),
+            ("&ARGS_GET:object", "@eq 1"),
+            ("ARGS_GET:object", "@streq voice"),
+            ("&ARGS_GET:action", "@eq 1"),
+            ("ARGS_GET:action", "@streq transcriptionCallback"),
+        ]
+
+    def test_only_turns_off_body_access_in_phase_1(self):
+        links, rule = self._links()
+        assert "phase:1" in rule
+        assert rule.count("chain") == len(links) - 1
+        assert re.findall(r"ctl:\S+?(?=,\\|\"|$)", rule) == ["ctl:requestBodyAccess=Off"]
+        assert rule.rstrip().endswith('ctl:requestBodyAccess=Off"')
+
+    def test_content_type_must_be_exactly_json(self):
+        """A form-encoded body could override the query string in PHP's $_REQUEST."""
+        links, _ = self._links()
+        pattern = dict(links)["REQUEST_HEADERS:Content-Type"][len("@rx ") :]
+        for value in ("application/json", "Application/JSON", "application/json; charset=utf-8"):
+            assert re.search(pattern, value.lower()), value
+        for value in (
+            "application/x-www-form-urlencoded",
+            "multipart/form-data; boundary=x",
+            "application/json-patch+json",
+            "application/jsonx",
+            "application/json, multipart/form-data; boundary=x",
+        ):
+            assert not re.search(pattern, value.lower()), value
+
+
 class TestPhpUploadProgressRules:
     """Tests for the PHP session upload-progress mitigation."""
 
