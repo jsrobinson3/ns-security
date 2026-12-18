@@ -72,7 +72,7 @@ CRS_SEARCH_PATHS = [
 BACKUP_SUFFIX = ".bak.nssec"
 
 # Exclusions template version — human-readable label for the template revision.
-NS_EXCLUSIONS_VERSION = "18"
+NS_EXCLUSIONS_VERSION = "19"
 
 # Optional features of the exclusions file, with their defaults.  The deployed
 # file records each one as a "# nssec-toggle: <name>=on|off" header line, so a
@@ -543,6 +543,32 @@ SecRule REQUEST_URI "@beginsWith /portal/" \\
      pass,\\
      nolog,\\
      ctl:ruleRemoveById=920440"
+
+# ---- Portal preference cookies named after the user and domain ----
+# The portal keeps per-user preferences in cookies whose NAME embeds the user
+# and domain:
+#   NetsapiensPortal_<user><domain>[locale]
+# Rule 934100 (Node.js injection) reads binding, constructor, env, global,
+# main, process or require followed by "[" as a property access.  A domain
+# whose name ends in one of those words (anything ending in "domain" ends in
+# "main") therefore makes the cookie name match, scoring 5 points.  The browser
+# sends the cookie with every request, so the user is blocked on the whole
+# site, the sign-in page included, until the cookie is deleted.
+#
+# When such a cookie is present, stop 934100 reading cookie NAMES.  The removal
+# is skipped if any cookie name contains ( ) { or }: injected code needs them
+# and a preference cookie never has them, so a request cannot use a portal
+# cookie as cover for a hostile one.  Cookie values, arguments and the request
+# path keep full 934100 coverage, and every other rule still reads cookie
+# names.
+SecRule REQUEST_COOKIES_NAMES "@rx ^NetsapiensPortal_[A-Za-z0-9._@-]+\\[[A-Za-z0-9_]+\\]$" \\
+    "id:1000034,\\
+     phase:1,\\
+     pass,\\
+     nolog,\\
+     chain"
+    SecRule &REQUEST_COOKIES_NAMES:/[(){}]/ "@eq 0" \\
+        "ctl:ruleRemoveTargetById=934100;REQUEST_COOKIES_NAMES"
 
 # ---- Subscription webhook URLs (post-url / post_url) ----
 # Event subscriptions take a webhook delivery URL that the API posts data
